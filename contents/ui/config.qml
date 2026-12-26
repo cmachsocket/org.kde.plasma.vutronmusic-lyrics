@@ -9,7 +9,7 @@ import org.kde.kcmutils as KCM
 KCM.SimpleKCM {
     id: config_page
 
-    property alias cfg_flush_time: flush_time.value
+    property alias cfg_update_time: flush_time.value
     property alias cfg_max_width: max_width.value
     property alias cfg_text_color: text_color.selectedColor
     property alias cfg_text_font: text_font.selectedFont
@@ -37,7 +37,7 @@ KCM.SimpleKCM {
                 from: 10
                 stepSize: 10
                 to: 2000
-                value: config_page.cfg_flush_time
+                value: config_page.cfg_update_time
             }
             QtControls.Label {
                 text: i18n("ms (0~2000ms)")
@@ -226,13 +226,13 @@ KCM.SimpleKCM {
         QtLayouts.RowLayout {
             QtControls.SpinBox {
                 id: port
-                from : 0
+                from : 1
                 stepSize: 1
                 to: 65535
                 value: config_page.cfg_port
             }
             QtControls.Label {
-                text: i18n("set 0 as unlimited")
+                text: i18n("VutronMusic lyrics server port (default 41830)")
             }
         }
     }

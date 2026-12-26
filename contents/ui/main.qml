@@ -13,9 +13,14 @@ PlasmoidItem {
     readonly property string config_text_font: Plasmoid.configuration.text_font
     readonly property int config_time_offset: Plasmoid.configuration.time_offset
     readonly property string config_translation: Plasmoid.configuration.translation
-    readonly property int config_update_time: Plasmoid.configuration.update_time
+    readonly property int config_update_time: Math.max(10, Plasmoid.configuration.update_time || 100)
     readonly property int config_vertical_offset: Plasmoid.configuration.vertical_offset
     readonly property int config_port: Plasmoid.configuration.port
+
+    // Slow polling when VutronMusic is not running so a closed player
+    // does not cause a request and a log line every update_time ms.
+    readonly property int retry_interval: 2000
+    readonly property int request_timeout: 1500
 
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     preferredRepresentation: fullRepresentation
@@ -28,67 +33,92 @@ PlasmoidItem {
         property int seek: 0
         property bool trans: true
         property int update_time: 100
+        property bool player_available: true
+        property bool requesting: false
+        property var current_xhr: null
 
         function update() {
+            if (requesting) {
+                return;
+            }
+            requesting = true;
+
             let xhr = new XMLHttpRequest();
-            xhr.open("GET", "http://localhost:" + config_port + "/local-asset/player");
-            xhr.send();
+            current_xhr = xhr;
+            watchdog.restart();
+
+            xhr.open("GET", "http://127.0.0.1:" + config_port + "/local-asset/player");
             xhr.onreadystatechange = function () {
-                if (xhr.readyState === 4) {
-                    if (xhr.status === 200) {
-                        //console.log("response:" + xhr.responseText)
-                        let res = JSON.parse(xhr.responseText);
-                        //res.data.lyric.lrc res.data.lyric.tlyric progress
-                        let current_time = res.data.progress;
-                        let lyrics = res.data.lyric.lrc.split("\n");
-                        let tlyrics = res.data.lyric.tlyric.split("\n");
-                        let romalrcs = res.data.lyric.romalrc.split("\n");
-                        let i = 0;
-                        for (; i < lyrics.length; i++) {
-                            let v = parseLine(lyrics[i]);
-                            if (v.totalSeconds > current_time + config_time_offset * 0.001) {
-                                break;
-                            }
-                        }
-                        if (i !== 0) {
-                            console.log("i:" + i);
-                            console.log("lyrics length:" + lyrics.length);
-                            lyric_first = parseLine(lyrics[i - 1]).content;
-                        } else {
-                            lyric_first = lyric_secondary = "";
-                            return;
-                        }
-                        if (config_translation === "translation" && tlyrics[0] !== '') {
-                            let j = 0;
-                            for (; j < tlyrics.length; j++) {
-                                let v = parseLine(tlyrics[j]);
-                                if (v.totalSeconds > current_time + config_time_offset * 0.001) {
-                                    break;
-                                }
-                            }
-                            if (j !== 0) {
-                                lyric_secondary = parseLine(tlyrics[j - 1]).content;
-                            }
-                        } else if (config_translation === "romaji" && romalrcs[0] !== '') {
-                            let j = 0;
-                            for (; j < romalrcs.length; j++) {
-                                let v = parseLine(romalrcs[j]);
-                                if (v.totalSeconds > current_time + config_time_offset * 0.001) {
-                                    break;
-                                }
-                            }
-                            if (j !== 0) {
-                                lyric_secondary = parseLine(romalrcs[j - 1]).content;
-                            }
-                        } else {
-                            lyric_secondary = "";
-                        }
-                    } else {
-                        console.log("Error: " + xhr.status);
-                        lyric_first = lyric_secondary = "";
+                if (xhr.readyState !== 4 || current_xhr !== xhr) {
+                    return;
+                }
+                watchdog.stop();
+                current_xhr = null;
+                requesting = false;
+                if (xhr.status === 200) {
+                    if (!player_available) {
+                        console.log("vutronmusic-lyrics: player is reachable again");
+                        player_available = true;
                     }
+                    showLyrics(xhr.responseText);
+                } else {
+                    if (player_available) {
+                        console.log("vutronmusic-lyrics: player is not reachable (HTTP status " + xhr.status + "), polling every " + retry_interval + " ms");
+                        player_available = false;
+                    }
+                    lyric_first = lyric_secondary = "";
                 }
             };
+            xhr.send();
+        }
+        function showLyrics(text) {
+            let res = null;
+            try {
+                res = JSON.parse(text);
+            } catch (e) {
+                lyric_first = lyric_secondary = "";
+                return;
+            }
+            let data = res && res.data;
+            let lyric = data && data.lyric;
+            if (!lyric || typeof lyric.lrc !== "string") {
+                lyric_first = lyric_secondary = "";
+                return;
+            }
+            let threshold = data.progress + config_time_offset * 0.001;
+            let first = lastLyric(lyric.lrc, threshold);
+            if (first === "") {
+                lyric_first = lyric_secondary = "";
+                return;
+            }
+            lyric_first = first;
+            lyric_secondary = "";
+            if (config_translation === "translation") {
+                lyric_secondary = lastLyric(lyric.tlyric, threshold);
+            } else if (config_translation === "romaji") {
+                lyric_secondary = lastLyric(lyric.romalrc, threshold);
+            }
+        }
+        // Return the content of the last LRC line whose timestamp is not
+        // after threshold. Non-timestamp lines (metadata, empty lines) are
+        // ignored instead of raising TypeError.
+        function lastLyric(text, threshold) {
+            if (typeof text !== "string" || text === "") {
+                return "";
+            }
+            let lines = text.split("\n");
+            let result = "";
+            for (let i = 0; i < lines.length; i++) {
+                let v = parseLine(lines[i]);
+                if (!v) {
+                    continue;
+                }
+                if (v.totalSeconds > threshold) {
+                    break;
+                }
+                result = v.content;
+            }
+            return result;
         }
         function parseLine(line) {
             // 匹配 [整数:小数] 后面的内容
@@ -156,13 +186,36 @@ PlasmoidItem {
             verticalAlignment: Text.AlignVCenter
         }
         Timer {
-            interval: config_update_time
+            id: poll_timer
+            interval: fullRep.player_available ? config_update_time : retry_interval
             repeat: true
             running: true
             triggeredOnStart: true
 
             onTriggered: {
-                update();
+                fullRep.update();
+            }
+        }
+        Timer {
+            id: watchdog
+            interval: request_timeout
+            repeat: false
+            onTriggered: {
+                if (!fullRep.current_xhr) {
+                    return;
+                }
+                let xhr = fullRep.current_xhr;
+                fullRep.current_xhr = null;
+                fullRep.requesting = false;
+                try {
+                    xhr.abort();
+                } catch (e) {
+                }
+                if (fullRep.player_available) {
+                    console.log("vutronmusic-lyrics: player request timed out, polling every " + retry_interval + " ms");
+                    fullRep.player_available = false;
+                }
+                fullRep.lyric_first = fullRep.lyric_secondary = "";
             }
         }
     }
