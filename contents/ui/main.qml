@@ -106,16 +106,19 @@ PlasmoidItem {
             if (typeof text !== "string" || text === "") {
                 return "";
             }
-            // 直接按行匹配 [分钟:秒]歌词 格式，不再用 split 生成数组
-            let re = /^\[(\d+):(\d+(?:\.\d+)?)\]([^\r\n]*)/gm;
+            // 直接按行匹配 [分钟:秒]歌词 格式，不再用 split 生成数组；
+            // 同时兼容 [mm:ss.xx] 和 [mm:ss:xx] 两种时间戳写法。
+            let re = /^\[(\d+):(\d+)(?:[.:](\d+))?\]([^\r\n]*)/gm;
             let result = "";
             let m;
             while ((m = re.exec(text)) !== null) {
-                let totalSeconds = parseInt(m[1], 10) * 60 + parseFloat(m[2]);
-                if (totalSeconds > threshold) {
+                let minute = parseInt(m[1], 10);
+                let second = parseInt(m[2], 10);
+                let fraction = m[3] ? parseInt(m[3], 10) / Math.pow(10, m[3].length) : 0;
+                if (minute * 60 + second + fraction > threshold) {
                     break;
                 }
-                result = m[3];
+                result = m[4];
             }
             return result;
         }
