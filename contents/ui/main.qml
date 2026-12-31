@@ -106,37 +106,18 @@ PlasmoidItem {
             if (typeof text !== "string" || text === "") {
                 return "";
             }
-            let lines = text.split("\n");
+            // 直接按行匹配 [分钟:秒]歌词 格式，不再用 split 生成数组
+            let re = /^\[(\d+):(\d+(?:\.\d+)?)\]([^\r\n]*)/gm;
             let result = "";
-            for (let i = 0; i < lines.length; i++) {
-                let v = parseLine(lines[i]);
-                if (!v) {
-                    continue;
-                }
-                if (v.totalSeconds > threshold) {
+            let m;
+            while ((m = re.exec(text)) !== null) {
+                let totalSeconds = parseInt(m[1], 10) * 60 + parseFloat(m[2]);
+                if (totalSeconds > threshold) {
                     break;
                 }
-                result = v.content;
+                result = m[3];
             }
             return result;
-        }
-        function parseLine(line) {
-            // 匹配 [整数:小数] 后面的内容
-            var re = /^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/;
-            var m = line.match(re);
-            if (!m)
-                return null;
-
-            var minute = parseInt(m[1], 10);      // 整数部分，如 00 -> 0
-            var second = parseFloat(m[2]);        // 小数部分，如 11.951
-            var content = m[3];                   // ] 之后的内容
-
-            return {
-                minute: minute,
-                second: second,
-                content: content,
-                totalSeconds: minute * 60 + second
-            };
         }
         anchors.fill: parent
         anchors.topMargin: config_vertical_offset
